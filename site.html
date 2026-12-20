@@ -962,7 +962,8 @@ const MATCHORA_API = "https://matchora.pro/api/v1";
 const MATCHORA_SCHEDULE = MATCHORA_API + "/schedule";
 const MATCHORA_LIVE = MATCHORA_API + "/live";
 const MATCHORA_REFRESH_MS = 120000;
-const PLAYER_PAGE = "player.html";
+const PLAYER_PAGE = "./player.html";
+const PLAYER_VERSION = "kwp1-20261220";
 
 /* ==========================================
    STATE
@@ -1507,10 +1508,18 @@ function openMatch(match) {
     modal.classList.add("open");
 
     const playerURL = new URL(PLAYER_PAGE, document.baseURI);
+
+    // Передаємо прямий M3U8 із matches.json у робочий KWP1-плеєр.
     playerURL.searchParams.set("url", match.streamUrl);
+    playerURL.searchParams.set("streamType", match.streamType || "hls");
+
+    // Версія в URL не дає браузеру залишити закешований старий плеєр.
+    playerURL.searchParams.set("v", PLAYER_VERSION);
+
     if (match.poster) playerURL.searchParams.set("poster", match.poster);
     if (match.homeLogo) playerURL.searchParams.set("homeLogo", match.homeLogo);
     if (match.awayLogo) playerURL.searchParams.set("awayLogo", match.awayLogo);
+
     iframe.src = playerURL.href;
 }
 
