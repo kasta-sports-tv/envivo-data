@@ -454,7 +454,16 @@ const params = new URLSearchParams(window.location.search);
 
 const streamUrl =
     params.get("url") ||
+    params.get("streamUrl") ||
     "https://prod-e2.tonzoidio.st/hmk/01a2908a2af919c3fefe5749579489bbd7260a6cd148c1d87b6a1a3c47222bfa/out/v1/channel(ifcjolcv)/index.m3u8";
+
+const streamType = (params.get("streamType") || "hls").toLowerCase();
+
+if (streamType === "kwp1" && !StreamFragmentLoader) {
+    console.error("KWP1 stream requested, but the custom HLS loader is unavailable.");
+}
+
+console.log("KASTA player stream type:", streamType);
 
 const playerConfig = {
     id: "player",
