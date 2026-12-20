@@ -942,870 +942,402 @@ button {color:inherit}
 "use strict";
 
 /* ==========================================
-   API
+   DATA SOURCES
 ========================================== */
 
-const KINGDOME_API = "https://war.orestlutij9.workers.dev/";
-
+const MATCHES_JSON_URL = "https://raw.githubusercontent.com/kasta-sports-tv/envivo-data/main/matches.json";
 const MATCHORA_API = "https://matchora.pro/api/v1";
-
 const MATCHORA_SCHEDULE = MATCHORA_API + "/schedule";
 const MATCHORA_LIVE = MATCHORA_API + "/live";
-const MATCHORA_SCORES = MATCHORA_API + "/scores";
-
 const MATCHORA_REFRESH_MS = 120000;
+const PLAYER_PAGE = "player.html";
 
 /* ==========================================
    STATE
 ========================================== */
 
-let kingdomeMatches = [];
+let sourceMatches = [];
 let matchoraMatches = [];
 let allMatches = [];
-
 let activeCategory = "all";
 let currentMatch = null;
-
-let matchoraSource = "не завантажено";
-
-/* Збереження завершених матчів */
-
-const finishedMatchTimes = new Map();
-const finishedMatchData = new Map();
-
-const FINISHED_HIDE_AFTER = 5 * 60 * 1000;
+let refreshInProgress = false;
 
 const matchesScroll = document.getElementById("matchesScroll");
 const filtersBox = document.getElementById("filters");
+const modal = document.getElementById("playerModal");
+const iframe = document.getElementById("streamIframe");
 
 /* ==========================================
-   KYIV CLOCK
+   CLOCK
 ========================================== */
 
 function updateClock() {
     const now = new Date();
-
     document.getElementById("kyivClock").textContent =
         now.toLocaleTimeString("uk-UA", {
-            timeZone:"Europe/Kyiv",
-            hour:"2-digit",
-            minute:"2-digit"
+            timeZone:"Europe/Kyiv", hour:"2-digit", minute:"2-digit"
         });
-
     document.getElementById("todayLabel").textContent =
         now.toLocaleDateString("uk-UA", {
-            timeZone:"Europe/Kyiv",
-            day:"2-digit",
-            month:"long",
-            year:"numeric"
+            timeZone:"Europe/Kyiv", day:"2-digit", month:"long", year:"numeric"
         });
 }
-
 updateClock();
-setInterval(updateClock,1000);
+setInterval(updateClock, 1000);
 
 /* ==========================================
    HELPERS
 ========================================== */
 
-function normalize(value) {
-    return String(value || "")
-        .toLowerCase()
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g,"")
-        .replace(/&/g," and ")
-        .replace(/[^a-z0-9а-яіїєґ]+/gi," ")
-        .replace(/\b(vs|versus|fc|cf|sc|afc|club|the|team)\b/g," ")
-        .replace(/\s+/g," ")
-        .trim();
-}
-
-function tokens(value) {
-    return normalize(value)
-        .split(" ")
-        .filter(word => word.length > 1);
-}
-
-function tokenScore(a,b) {
-    const aa = [...new Set(tokens(a))];
-    const bb = [...new Set(tokens(b))];
-
-    if (!aa.length || !bb.length) return 0;
-
-    const common = aa.filter(word => bb.includes(word)).length;
-
-    return common / Math.max(aa.length,bb.length);
-}
-
-function similarity(a,b) {
-    const x = normalize(a);
-    const y = normalize(b);
-
-    if (!x || !y) return 0;
-    if (x === y) return 1;
-
-    if (x.includes(y) || y.includes(x)) return 0.88;
-
-    return tokenScore(x,y);
-}
-
-function getMatchTeams(name) {
-    const parts = String(name || "")
-        .split(/\s+vs\.?\s+|\s+v\.?\s+/i);
-
-    if (parts.length >= 2) {
-        return {
-            home:parts[0].trim(),
-            away:parts.slice(1).join(" vs ").trim()
-        };
-    }
-
-    return {home:name || "",away:""};
-}
-
-function getKickoffTimestamp(value) {
-    if (!value) return 0;
-
-    if (typeof value === "number" || /^\d{10,13}$/.test(String(value))) {
-        const number = Number(value);
-        return number < 100000000000 ? number * 1000 : number;
-    }
-
-    const date = new Date(value);
-
-    return isNaN(date.getTime()) ? 0 : date.getTime();
-}
-
-/*
-   ГОЛОВНЕ ВИПРАВЛЕННЯ:
-
-   Якщо Matchora знайшов матч, використовуємо його kickoff.
-   Kingdome kick залишається резервним значенням,
-   коли Matchora не має відповідного матчу або часу.
-*/
-
-function getMatchKickoff(match) {
-    const matchoraKickoff = getKickoffTimestamp(match?.od?.kickoff);
-
-    if (matchoraKickoff) {
-        return matchoraKickoff;
-    }
-
-    return getKickoffTimestamp(match?.kick);
-}
-
-function formatTime(value) {
-    const timestamp = getKickoffTimestamp(value);
-
-    if (!timestamp) return "Час не вказано";
-
-    return new Date(timestamp).toLocaleString("uk-UA",{
-        timeZone:"Europe/Kyiv",
-        day:"2-digit",
-        month:"2-digit",
-        hour:"2-digit",
-        minute:"2-digit"
-    });
-}
-
-/* Дата і час формуються з одного timestamp за Києвом */
-
-function formatCardDateTime(value) {
-    const timestamp = getKickoffTimestamp(value);
-
-    if (!timestamp) {
-        return {
-            date:"ДАТУ НЕ ВКАЗАНО",
-            time:"—"
-        };
-    }
-
-    const date = new Date(timestamp);
-
-    return {
-        date:date.toLocaleDateString("uk-UA",{
-            timeZone:"Europe/Kyiv",
-            day:"2-digit",
-            month:"long"
-        }),
-        time:date.toLocaleTimeString("uk-UA",{
-            timeZone:"Europe/Kyiv",
-            hour:"2-digit",
-            minute:"2-digit"
-        })
-    };
-}
-
 function escapeHTML(value) {
-    return String(value || "").replace(/[&<>"']/g,char => ({
-        "&":"&amp;",
-        "<":"&lt;",
-        ">":"&gt;",
-        '"':"&quot;",
-        "'":"&#039;"
+    return String(value ?? "").replace(/[&<>"']/g, char => ({
+        "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#039;"
     })[char]);
 }
 
 function safeImage(url) {
     try {
         const parsed = new URL(url);
-
-        if (parsed.protocol === "https:" || parsed.protocol === "http:") {
-            return parsed.href;
-        }
-    } catch(error) {}
-
-    return "";
+        return parsed.protocol === "https:" || parsed.protocol === "http:"
+            ? parsed.href : "";
+    } catch (_) {
+        return "";
+    }
 }
 
-function safePlayerURL(url) {
-    try {
-        const parsed = new URL(url);
+function getTimestamp(value) {
+    if (value === null || value === undefined || value === "") return 0;
+    if (typeof value === "number" || /^\d{10,13}$/.test(String(value))) {
+        const n = Number(value);
+        return n < 100000000000 ? n * 1000 : n;
+    }
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? 0 : parsed.getTime();
+}
 
-        if (
-            parsed.protocol === "https:" &&
-            parsed.hostname === "kingdome.li"
-        ) {
-            return parsed.href;
-        }
-    } catch(error) {}
+function formatCardDateTime(value) {
+    const timestamp = getTimestamp(value);
+    if (!timestamp) return {date:"ДАТУ НЕ ВКАЗАНО", time:"—"};
+    const date = new Date(timestamp);
+    return {
+        date:date.toLocaleDateString("uk-UA", {
+            timeZone:"Europe/Kyiv", day:"2-digit", month:"long"
+        }),
+        time:date.toLocaleTimeString("uk-UA", {
+            timeZone:"Europe/Kyiv", hour:"2-digit", minute:"2-digit"
+        })
+    };
+}
 
-    return "";
+function formatTime(value) {
+    const timestamp = getTimestamp(value);
+    if (!timestamp) return "Час не вказано";
+    return new Date(timestamp).toLocaleString("uk-UA", {
+        timeZone:"Europe/Kyiv", day:"2-digit", month:"2-digit",
+        hour:"2-digit", minute:"2-digit"
+    });
+}
+
+function normalize(value) {
+    return String(value || "").toLowerCase()
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+        .replace(/&/g, " and ")
+        .replace(/[^a-z0-9а-яіїєґ]+/gi, " ")
+        .replace(/\b(vs|versus|fc|cf|sc|afc|club|the|team)\b/g, " ")
+        .replace(/\s+/g, " ").trim();
+}
+
+function similarity(a, b) {
+    const x = normalize(a), y = normalize(b);
+    if (!x || !y) return 0;
+    if (x === y) return 1;
+    const aa = [...new Set(x.split(" "))];
+    const bb = [...new Set(y.split(" "))];
+    const common = aa.filter(word => bb.includes(word)).length;
+    return common / Math.max(aa.length, bb.length);
 }
 
 function getStatus(match) {
-    const od = match.od;
-    const now = Date.now();
-    const status = String(od?.status || "").toUpperCase();
+    const od = match.od || {};
+    const status = String(od.status || "").toUpperCase();
 
-    if (
-        od?.finished ||
-        ["FT","AET","PEN","AP","FINISHED","ENDED"].includes(status)
-    ) {
-        return {text:"ЗАВЕРШЕНО",className:"finished"};
+    if (od.finished === true ||
+        ["FT","AET","PEN","FINAL","FINISHED","ENDED","COMPLETED","FULL_TIME","POST"].includes(status)) {
+        return {text:"ЗАВЕРШЕНО", className:"finished"};
     }
 
-    if (
-        od?.live ||
-        ["LIVE","1H","2H","HT","Q1","Q2","Q3","Q4","3P","IN1","IN2","IN3","OT","ET"].includes(status)
-    ) {
-        return {text:"LIVE",className:"live"};
+    if (od.live === true ||
+        ["LIVE","1H","2H","HT","Q1","Q2","Q3","Q4","3P","IN1","IN2","IN3","OT","ET","P1","P2","P3"].includes(status)) {
+        return {text:"LIVE", className:"live"};
     }
 
-    const start = getMatchKickoff(match);
-
-    if (start && start > now) {
-        return {text:"UPCOMING",className:"upcoming"};
+    if (["NS","NOT_STARTED","SCHEDULED","UPCOMING"].includes(status)) {
+        return {text:"UPCOMING", className:"upcoming"};
     }
 
-    if (start && now - start < 5 * 60 * 60 * 1000) {
-        return {text:"У ПРОГРАМІ",className:""};
-    }
-
-    return {text:"МАТЧ",className:""};
+    const kickoff = getTimestamp(od.kickoff || match.date);
+    if (kickoff && kickoff > Date.now()) return {text:"UPCOMING", className:"upcoming"};
+    return {text:status || "МАТЧ", className:""};
 }
 
 function getStatusDescription(match) {
-    const od = match.od;
-
-    if (!od) return "";
-
+    const od = match.od || {};
     if (od.minute !== null && od.minute !== undefined && od.minute !== "") {
-        return od.minute + "'";
+        return String(od.minute).includes("'") ? String(od.minute) : od.minute + "'";
     }
-
     const labels = {
-        "HT":"ПЕРЕРВА",
-        "FT":"ЗАВЕРШЕНО",
-        "AET":"ДОД. ЧАС",
-        "PEN":"ПЕНАЛЬТІ",
-        "1H":"1-Й ТАЙМ",
-        "2H":"2-Й ТАЙМ",
-        "Q1":"1-ША ЧВЕРТЬ",
-        "Q2":"2-ГА ЧВЕРТЬ",
-        "Q3":"3-ТЯ ЧВЕРТЬ",
-        "Q4":"4-ТА ЧВЕРТЬ",
-        "3P":"3-Й ПЕРІОД",
-        "OT":"ОВЕРТАЙМ"
+        "HT":"ПЕРЕРВА", "FT":"ЗАВЕРШЕНО", "AET":"ДОД. ЧАС",
+        "PEN":"ПЕНАЛЬТІ", "1H":"1-Й ТАЙМ", "2H":"2-Й ТАЙМ",
+        "Q1":"1-ША ЧВЕРТЬ", "Q2":"2-ГА ЧВЕРТЬ", "Q3":"3-ТЯ ЧВЕРТЬ",
+        "Q4":"4-ТА ЧВЕРТЬ", "3P":"3-Й ПЕРІОД", "OT":"ОВЕРТАЙМ"
     };
-
     return labels[String(od.status || "").toUpperCase()] || "";
 }
 
-/* ==========================================
-   FINISHED MATCH CLEANUP
-========================================== */
-
-function getFinishedKey(match) {
-    return normalize(match.match) + "-" +
-        String(getKickoffTimestamp(match.kick));
-}
-
-function removeOldFinishedMatches() {
-    const now = Date.now();
-
-    allMatches = allMatches.filter(match => {
-        if (getStatus(match).className !== "finished") {
-            return true;
-        }
-
-        const key = getFinishedKey(match);
-
-        if (!finishedMatchTimes.has(key)) {
-            finishedMatchTimes.set(key,now);
-        }
-
-        const finishedAt = finishedMatchTimes.get(key);
-
-        return now - finishedAt < FINISHED_HIDE_AFTER;
-    });
+function getTeamColor(name) {
+    let hash = 0;
+    const value = normalize(name);
+    for (let i = 0; i < value.length; i++) {
+        hash = ((hash << 5) - hash) + value.charCodeAt(i);
+        hash |= 0;
+    }
+    return `hsl(${Math.abs(hash) % 360}, 48%, 24%)`;
 }
 
 /* ==========================================
-   MATCHORA DATA
+   FETCH HELPERS
 ========================================== */
 
-function flattenMatchora(data) {
-    if (Array.isArray(data)) return data;
-
-    if (data && Array.isArray(data.events)) {
-        return data.events;
-    }
-
-    return [];
-}
-
-function mergeMatchoraData(schedule,live,scores) {
-    const map = new Map();
-
-    schedule.forEach(event => {
-        if (!event.id) return;
-
-        map.set(String(event.id),{...event});
-    });
-
-    live.forEach(event => {
-        if (!event.id) return;
-
-        const id = String(event.id);
-        const previous = map.get(id) || {};
-
-        map.set(id,{
-            ...previous,
-            ...event
-        });
-    });
-
-    scores.forEach(score => {
-        if (!score.id) return;
-
-        const id = String(score.id);
-        const previous = map.get(id);
-
-        if (!previous) return;
-
-        map.set(id,{
-            ...previous,
-            score:score.score ?? previous.score,
-            minute:score.minute ?? previous.minute,
-            status:score.status ?? previous.status,
-            live:score.live ?? previous.live,
-            finished:score.finished ?? previous.finished
-        });
-    });
-
-    return [...map.values()];
-}
-
-/* ==========================================
-   MATCHORA MATCH MATCHING
-========================================== */
-
-function calculateMatchScore(kingMatch,event) {
-    const kingTeams = getMatchTeams(kingMatch.match);
-
-    const home = event.home || "";
-    const away = event.away || "";
-
-    if (!home || !away) {
-        return similarity(kingMatch.match,event.name || "");
-    }
-
-    const direct = (
-        similarity(kingTeams.home,home) +
-        similarity(kingTeams.away,away)
-    ) / 2;
-
-    const reverse = (
-        similarity(kingTeams.home,away) +
-        similarity(kingTeams.away,home)
-    ) / 2;
-
-    let best = Math.max(direct,reverse);
-
-    const kingTime = getKickoffTimestamp(kingMatch.kick);
-    const matchoraTime = getKickoffTimestamp(event.kickoff);
-
-    if (kingTime && matchoraTime) {
-        const difference = Math.abs(kingTime - matchoraTime);
-
-        if (difference < 3 * 60 * 60 * 1000) {
-            best += 0.08;
-        } else if (difference > 24 * 60 * 60 * 1000) {
-            best -= 0.15;
-        }
-    }
-
-    return Math.min(best,1);
-}
-
-function findMatchoraMatch(kingMatch) {
-    let bestEvent = null;
-    let bestScore = 0;
-
-    for (const event of matchoraMatches) {
-        const score = calculateMatchScore(kingMatch,event);
-
-        if (score > bestScore) {
-            bestScore = score;
-            bestEvent = event;
-        }
-    }
-
-    return bestScore >= 0.48 ? bestEvent : null;
-}
-
-/* ==========================================
-   LOAD KINGDOME
-========================================== */
-
-async function loadKingdome() {
-    const response = await fetch(KINGDOME_API,{
-        method:"GET",
-        cache:"no-store"
-    });
-
-    if (!response.ok) {
-        throw new Error("Kingdome HTTP " + response.status);
-    }
-
-    const data = await response.json();
-
-    if (!Array.isArray(data)) {
-        throw new Error("Неправильна структура Kingdome");
-    }
-
-    const result = [];
-
-    data.forEach(category => {
-        (category.matches || []).forEach(match => {
-            const player = safePlayerURL(match.url);
-
-            if (!player) return;
-
-            result.push({
-                category:category.category || "SPORT",
-                match:match.match || "Матч",
-                kick:match.kick || "",
-                url:player,
-                od:null
-            });
-        });
-    });
-
-    return result;
-}
-
-/* ==========================================
-   FETCH JSON
-========================================== */
-
-async function fetchJSON(url,timeout = 25000) {
+async function fetchJSON(url, timeout = 20000) {
     const controller = new AbortController();
-
-    const timer = setTimeout(() => controller.abort(),timeout);
-
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
-        const response = await fetch(url,{
-            method:"GET",
-            cache:"no-store",
-            signal:controller.signal
+        const response = await fetch(url, {
+            method:"GET", cache:"no-store", signal:controller.signal
         });
-
-        if (!response.ok) {
-            throw new Error("HTTP " + response.status);
-        }
-
+        if (!response.ok) throw new Error("HTTP " + response.status);
         return await response.json();
     } finally {
         clearTimeout(timer);
     }
 }
 
-/* ==========================================
-   LOAD MATCHORA
-========================================== */
+function collectMatchoraEvents(payload) {
+    const found = [];
+    const seen = new Set();
+
+    function walk(value) {
+        if (Array.isArray(value)) {
+            value.forEach(walk);
+            return;
+        }
+        if (!value || typeof value !== "object") return;
+
+        const home = value.home?.name || value.home;
+        const away = value.away?.name || value.away;
+        const id = value.id ?? value.matchId ?? value.eventId;
+
+        if (id !== undefined && home && away) {
+            const key = String(id);
+            if (!seen.has(key)) {
+                seen.add(key);
+                found.push(value);
+            }
+        }
+
+        Object.values(value).forEach(child => {
+            if (child && typeof child === "object") walk(child);
+        });
+    }
+
+    walk(payload);
+    return found;
+}
 
 async function loadMatchora() {
     const results = await Promise.allSettled([
         fetchJSON(MATCHORA_SCHEDULE),
-        fetchJSON(MATCHORA_LIVE),
-        fetchJSON(MATCHORA_SCORES)
+        fetchJSON(MATCHORA_LIVE)
     ]);
 
-    const scheduleResult = results[0];
-    const liveResult = results[1];
-    const scoresResult = results[2];
+    const scheduleOK = results[0].status === "fulfilled";
+    const liveOK = results[1].status === "fulfilled";
 
-    if (scheduleResult.status === "rejected") {
-        if (liveResult.status === "rejected") {
-            throw new Error(
-                "Matchora Schedule і Live недоступні"
-            );
-        }
+    if (!scheduleOK && !liveOK) {
+        throw new Error("Matchora тимчасово недоступний");
     }
 
-    const schedule = scheduleResult.status === "fulfilled"
-        ? flattenMatchora(scheduleResult.value)
-        : [];
-
-    const live = liveResult.status === "fulfilled"
-        ? flattenMatchora(liveResult.value)
-        : [];
-
-    const scores = scoresResult.status === "fulfilled"
-        ? flattenMatchora(scoresResult.value)
-        : [];
-
-    const combined = mergeMatchoraData(schedule,live,scores);
-
-    if (!combined.length) {
-        throw new Error("Matchora не повернув матчів");
+    const map = new Map();
+    if (scheduleOK) {
+        collectMatchoraEvents(results[0].value).forEach(event => {
+            map.set(String(event.id ?? event.matchId ?? event.eventId), {...event});
+        });
     }
-
-    matchoraSource = [
-        scheduleResult.status === "fulfilled" ? "SCHEDULE" : "",
-        liveResult.status === "fulfilled" ? "LIVE" : "",
-        scoresResult.status === "fulfilled" ? "SCORES" : ""
-    ].filter(Boolean).join(" + ");
-
-    return combined;
-}
-
-/* ==========================================
-   COMBINE BOTH APIS
-========================================== */
-
-function combineMatches() {
-    allMatches = kingdomeMatches.map(match => {
-        const key = getFinishedKey(match);
-        const freshEvent = findMatchoraMatch(match);
-
-        if (freshEvent) {
-            const current = {...match,od:freshEvent};
-
-            if (getStatus(current).className === "finished") {
-                if (!finishedMatchTimes.has(key)) {
-                    finishedMatchTimes.set(key,Date.now());
-                }
-
-                finishedMatchData.set(key,{...freshEvent});
-            }
-
-            if (finishedMatchData.has(key)) {
-                return {
-                    ...match,
-                    od:finishedMatchData.get(key)
-                };
-            }
-
-            return current;
-        }
-
-        if (finishedMatchData.has(key)) {
-            return {
-                ...match,
-                od:finishedMatchData.get(key)
-            };
-        }
-
-        return {
-            ...match,
-            od:null
-        };
-    });
-
-    const now = Date.now();
-
-    const today = new Date().toLocaleDateString("en-CA",{
-        timeZone:"Europe/Kyiv"
-    });
-
-    function getKyivDate(timestamp) {
-        if (!timestamp) return "";
-
-        return new Date(timestamp).toLocaleDateString("en-CA",{
-            timeZone:"Europe/Kyiv"
+    if (liveOK) {
+        collectMatchoraEvents(results[1].value).forEach(event => {
+            const id = String(event.id ?? event.matchId ?? event.eventId);
+            map.set(id, {...(map.get(id) || {}), ...event});
         });
     }
 
-    function getSortGroup(match) {
-        const status = getStatus(match);
-        const kickoff = getMatchKickoff(match);
-        const matchDate = getKyivDate(kickoff);
-
-        if (status.className === "live") return 0;
-        if (kickoff && kickoff > now) return 1;
-        if (!kickoff) return 2;
-        if (status.className === "finished") return 3;
-        if (matchDate && matchDate < today) return 3;
-        if (kickoff <= now) return 3;
-
-        return 2;
-    }
-
-    allMatches.sort((a,b) => {
-        const groupA = getSortGroup(a);
-        const groupB = getSortGroup(b);
-
-        if (groupA !== groupB) {
-            return groupA - groupB;
-        }
-
-        const timeA = getMatchKickoff(a) || Infinity;
-        const timeB = getMatchKickoff(b) || Infinity;
-
-        return timeA - timeB;
-    });
-
-    removeOldFinishedMatches();
-    buildFilters();
-    renderMatches();
+    return [...map.values()];
 }
 
 /* ==========================================
-   CATEGORY SORTING AND FILTERS
+   MATCH DATA JOIN
 ========================================== */
 
-function getCategorySport(category) {
-    const matches = allMatches.filter(match => match.category === category);
+function findMatchoraForSource(source) {
+    const wantedId = String(source.matchoraId ?? source.id ?? "");
+    if (wantedId) {
+        const exact = matchoraMatches.find(event =>
+            String(event.id ?? event.matchId ?? event.eventId) === wantedId
+        );
+        if (exact) return exact;
+    }
 
-    const sports = matches
-        .map(match => normalize(match.od?.sport || match.category))
-        .join(" ");
+    // Резервне зіставлення за двома командами, якщо ID відсутній.
+    let best = null;
+    let bestScore = 0;
+    for (const event of matchoraMatches) {
+        const home = event.home?.name || event.home || "";
+        const away = event.away?.name || event.away || "";
+        if (!home || !away) continue;
 
-    const value = normalize(category + " " + sports);
-
-    if (
-        /football|soccer|футбол|premier league|la liga|serie a|bundesliga|champions league|europa league|copa|cup|uefa|fifa/.test(value)
-    ) return 0;
-
-    if (
-        /basketball|баскетбол|nba|wnba|euroleague/.test(value)
-    ) return 1;
-
-    if (
-        /hockey|хокей|nhl|khl|ice hockey/.test(value)
-    ) return 2;
-
-    if (
-        /boxing|box|бокс|mma|ufc|fighting|combat/.test(value)
-    ) return 3;
-
-    if (
-        /tennis|теніс/.test(value)
-    ) return 4;
-
-    if (
-        /volleyball|волейбол/.test(value)
-    ) return 5;
-
-    return 6;
+        const direct = (similarity(source.homeTeam, home) +
+                        similarity(source.awayTeam, away)) / 2;
+        const reverse = (similarity(source.homeTeam, away) +
+                         similarity(source.awayTeam, home)) / 2;
+        const score = Math.max(direct, reverse);
+        if (score > bestScore) {
+            bestScore = score;
+            best = event;
+        }
+    }
+    return bestScore >= 0.88 ? best : null;
 }
 
-function getCategoryLogo(category) {
-    const match = allMatches.find(item =>
-        item.category === category && safeImage(item.od?.league_badge)
-    );
+function combineMatches() {
+    allMatches = sourceMatches.map(source => {
+        const event = findMatchoraForSource(source);
+        if (!event) return null;
 
-    return match ? safeImage(match.od.league_badge) : "";
+        return {
+            ...source,
+            category:source.sport || source.league || "SPORT",
+            match:source.homeTeam + " vs. " + source.awayTeam,
+            url:source.streamUrl,
+            od:event
+        };
+    }).filter(Boolean);
+
+    allMatches.sort((a, b) => {
+        const sa = getStatus(a).className;
+        const sb = getStatus(b).className;
+        const rank = value => value === "live" ? 0 : value === "upcoming" ? 1 : value === "finished" ? 3 : 2;
+        if (rank(sa) !== rank(sb)) return rank(sa) - rank(sb);
+        return getTimestamp(a.od?.kickoff || a.date) - getTimestamp(b.od?.kickoff || b.date);
+    });
+
+    buildFilters();
+    renderMatches();
+    updateOpenModal();
 }
+
+/* ==========================================
+   FILTERS
+========================================== */
 
 function getCategoryIcon(category) {
-    const rank = getCategorySport(category);
-
-    if (rank === 0) return "⚽";
-    if (rank === 1) return "🏀";
-    if (rank === 2) return "🏒";
-    if (rank === 3) return "🥊";
-    if (rank === 4) return "🎾";
-    if (rank === 5) return "🏐";
-
+    const value = normalize(category);
+    if (/football|soccer|футбол|serie|liga|premier|uefa/.test(value)) return "⚽";
+    if (/basket|nba|wnba/.test(value)) return "🏀";
+    if (/hockey|nhl/.test(value)) return "🏒";
+    if (/boxing|mma|ufc/.test(value)) return "🥊";
+    if (/tennis/.test(value)) return "🎾";
+    if (/volley/.test(value)) return "🏐";
     return "🏆";
 }
 
 function buildFilters() {
-    const categories = [
-        ...new Set(allMatches.map(match => match.category))
-    ].sort((a,b) => {
-        const rankA = getCategorySport(a);
-        const rankB = getCategorySport(b);
+    const categories = [...new Set(allMatches.map(match => match.category))]
+        .sort((a, b) => String(a).localeCompare(String(b), "uk"));
 
-        if (rankA !== rankB) return rankA - rankB;
-
-        return String(a).localeCompare(String(b),"uk");
-    });
+    if (activeCategory !== "all" && !categories.includes(activeCategory)) {
+        activeCategory = "all";
+    }
 
     filtersBox.innerHTML = "";
 
     const allButton = document.createElement("button");
-
-    allButton.className =
-        "filter" + (activeCategory === "all" ? " active" : "");
-
+    allButton.className = "filter" + (activeCategory === "all" ? " active" : "");
     allButton.dataset.category = "all";
     allButton.textContent = "УСІ";
-
     filtersBox.appendChild(allButton);
 
     categories.forEach(category => {
         const button = document.createElement("button");
-
-        button.className =
-            "filter" + (activeCategory === category ? " active" : "");
-
+        button.className = "filter" + (activeCategory === category ? " active" : "");
         button.dataset.category = category;
+        const match = allMatches.find(item => item.category === category && safeImage(item.leagueLogo));
+        const logo = match ? safeImage(match.leagueLogo) : "";
 
-        const logo = getCategoryLogo(category);
+        button.innerHTML = logo
+            ? `<img class="filter-logo" src="${escapeHTML(logo)}" alt=""><span>${escapeHTML(category)}</span>`
+            : `<span class="filter-fallback">${getCategoryIcon(category)}</span><span>${escapeHTML(category)}</span>`;
 
-        if (logo) {
-            button.innerHTML = `
-                <img
-                    class="filter-logo"
-                    src="${escapeHTML(logo)}"
-                    alt=""
-                    loading="lazy"
-                >
-                <span>${escapeHTML(category.replace(/-/g," "))}</span>
-            `;
-
-            const img = button.querySelector("img");
-
-            img.onerror = () => {
-                img.outerHTML = `
-                    <span class="filter-fallback">
-                        ${getCategoryIcon(category)}
-                    </span>
-                `;
-            };
-        } else {
-            button.innerHTML = `
-                <span class="filter-fallback">
-                    ${getCategoryIcon(category)}
-                </span>
-                <span>${escapeHTML(category.replace(/-/g," "))}</span>
-            `;
-        }
-
+        const img = button.querySelector("img");
+        if (img) img.onerror = () => {
+            img.outerHTML = `<span class="filter-fallback">${getCategoryIcon(category)}</span>`;
+        };
         filtersBox.appendChild(button);
     });
 }
 
-filtersBox.addEventListener("click",event => {
+filtersBox.addEventListener("click", event => {
     const button = event.target.closest(".filter");
-
     if (!button) return;
-
     activeCategory = button.dataset.category;
-
     buildFilters();
     renderMatches();
 });
 
 /* ==========================================
-   TEAM LOGO HTML
+   IMAGE HTML
 ========================================== */
 
-function teamLogoHTML(url,name) {
+function teamLogoHTML(url, name) {
     const safe = safeImage(url);
-
     if (safe) {
-        return `
-            <img
-                class="card-team-logo"
-                src="${escapeHTML(safe)}"
-                alt=""
-                loading="lazy"
-                onerror="this.outerHTML='<div class=&quot;card-team-fallback&quot;>${escapeHTML((name || "?").charAt(0).toUpperCase())}</div>'"
-            >
-        `;
+        return `<img class="card-team-logo" src="${escapeHTML(safe)}" alt="" loading="lazy"
+            onerror="this.outerHTML='<div class=&quot;card-team-fallback&quot;>${escapeHTML((name || "?").charAt(0).toUpperCase())}</div>'">`;
     }
-
-    return `
-        <div class="card-team-fallback">
-            ${escapeHTML((name || "?").charAt(0).toUpperCase())}
-        </div>
-    `;
+    return `<div class="card-team-fallback">${escapeHTML((name || "?").charAt(0).toUpperCase())}</div>`;
 }
 
 function leagueLogoHTML(url) {
     const safe = safeImage(url);
-
     if (safe) {
-        return `
-            <img
-                class="league-logo"
-                src="${escapeHTML(safe)}"
-                alt=""
-                loading="lazy"
-                onerror="this.outerHTML='<div class=&quot;league-fallback&quot;>🏆</div>'"
-            >
-        `;
+        return `<img class="league-logo" src="${escapeHTML(safe)}" alt="" loading="lazy"
+            onerror="this.outerHTML='<div class=&quot;league-fallback&quot;>🏆</div>'">`;
     }
-
-    return `<div class="league-fallback">🏆</div>`;
-}
-
-/* Кольори для кожної команди */
-
-function getTeamColor(name) {
-    let hash = 0;
-    const value = normalize(name);
-
-    for (let i = 0; i < value.length; i++) {
-        hash = ((hash << 5) - hash) + value.charCodeAt(i);
-        hash |= 0;
-    }
-
-    const hue = Math.abs(hash) % 360;
-
-    return `hsl(${hue}, 48%, 24%)`;
+    return '<div class="league-fallback">🏆</div>';
 }
 
 /* ==========================================
-   RENDER MATCHES
+   RENDER
 ========================================== */
 
 function renderMatches() {
-    removeOldFinishedMatches();
+    const filtered = allMatches.filter(match =>
+        activeCategory === "all" || match.category === activeCategory
+    );
 
-    const filtered = allMatches.filter(match => {
-        const categoryOK =
-            activeCategory === "all" ||
-            match.category === activeCategory;
-
-        return categoryOK;
-    });
-
-    document.getElementById("listSubtitle").textContent =
-        filtered.length + " подій";
+    document.getElementById("listSubtitle").textContent = filtered.length + " подій";
 
     if (!filtered.length) {
-        matchesScroll.innerHTML = `
-            <div class="state">
-                <div class="state-icon">◌</div>
-                Матчів не знайдено
-            </div>`;
+        matchesScroll.innerHTML = '<div class="state"><div class="state-icon">◌</div>Матчів не знайдено</div>';
         return;
     }
 
@@ -1813,99 +1345,59 @@ function renderMatches() {
     grid.className = "matches-grid";
 
     filtered.forEach(match => {
-        const od = match.od;
+        const od = match.od || {};
         const status = getStatus(match);
-
-        const home = od?.home || getMatchTeams(match.match).home;
-        const away = od?.away || getMatchTeams(match.match).away;
-
-        const league = od?.league ||
-            match.category.replace(/-/g," ");
-
-        const score = od?.score || "";
+        const home = match.homeTeam || od.home || "—";
+        const away = match.awayTeam || od.away || "—";
+        const league = match.league || "SPORT";
+        const score = od.score || "";
         const minute = getStatusDescription(match);
-
-        /*
-           Дата й час картки тепер беруться з Matchora kickoff.
-           Якщо Matchora не має kickoff — використовується Kingdome.
-        */
-        const dateTime = formatCardDateTime(
-            getMatchKickoff(match)
-        );
+        const dateTime = formatCardDateTime(od.kickoff || match.date);
+        const poster = safeImage(match.poster);
 
         const card = document.createElement("button");
         card.className = "match-card";
+        card.style.setProperty("--home-color", getTeamColor(home));
+        card.style.setProperty("--away-color", getTeamColor(away));
 
-        card.style.setProperty("--home-color",getTeamColor(home));
-        card.style.setProperty("--away-color",getTeamColor(away));
+        if (poster) {
+            card.style.backgroundImage =
+                "linear-gradient(rgba(9,11,16,.58),rgba(9,11,16,.72)),url('" +
+                poster.replace(/'/g, "%27") + "')";
+            card.style.backgroundSize = "cover";
+            card.style.backgroundPosition = "center";
+        }
 
         card.innerHTML = `
             <div class="match-card-top">
-
                 <div class="league-info">
-                    ${leagueLogoHTML(od?.league_badge)}
-
-                    <span class="league-name">
-                        ${escapeHTML(league)}
-                    </span>
+                    ${leagueLogoHTML(match.leagueLogo)}
+                    <span class="league-name">${escapeHTML(league)}</span>
                 </div>
-
-                <span class="status ${status.className}">
-                    ${status.text}
-                </span>
-
+                <span class="status ${status.className}">${status.text}</span>
             </div>
-
             <div class="match-card-bottom">
                 <div class="card-time">
-                    <span class="card-date">
-                        ${escapeHTML(dateTime.date)}
-                    </span>
-                    <span class="card-hour">
-                        ${escapeHTML(dateTime.time)}
-                    </span>
+                    <span class="card-date">${escapeHTML(dateTime.date)}</span>
+                    <span class="card-hour">${escapeHTML(dateTime.time)}</span>
                 </div>
             </div>
-
             <div class="match-card-teams">
-
                 <div class="card-team">
-                    ${teamLogoHTML(od?.home_badge,home)}
-
-                    <div class="card-team-name">
-                        ${escapeHTML(home || "—")}
-                    </div>
+                    ${teamLogoHTML(match.homeLogo, home)}
+                    <div class="card-team-name">${escapeHTML(home)}</div>
                 </div>
-
                 <div class="card-center">
-
-                    ${
-                        score
-                        ? `<div class="card-score">${escapeHTML(score)}</div>`
-                        : `<div class="card-vs">VS</div>`
-                    }
-
-                    ${
-                        minute
-                        ? `<div class="card-minute">${escapeHTML(minute)}</div>`
-                        : ""
-                    }
-
+                    ${score ? `<div class="card-score">${escapeHTML(score)}</div>` : '<div class="card-vs">VS</div>'}
+                    ${minute ? `<div class="card-minute">${escapeHTML(minute)}</div>` : ""}
                 </div>
-
                 <div class="card-team">
-                    ${teamLogoHTML(od?.away_badge,away)}
-
-                    <div class="card-team-name">
-                        ${escapeHTML(away || "—")}
-                    </div>
+                    ${teamLogoHTML(match.awayLogo, away)}
+                    <div class="card-team-name">${escapeHTML(away)}</div>
                 </div>
+            </div>`;
 
-            </div>
-        `;
-
-        card.addEventListener("click",() => openMatch(match));
-
+        card.addEventListener("click", () => openMatch(match));
         grid.appendChild(card);
     });
 
@@ -1914,99 +1406,83 @@ function renderMatches() {
 }
 
 /* ==========================================
-   PLAYER MODAL
+   PLAYER MODAL — PLAYER.HTML HANDLES STREAM
 ========================================== */
 
-const modal = document.getElementById("playerModal");
-const iframe = document.getElementById("streamIframe");
-
-function setLogo(element,url) {
+function setModalLogo(id, url) {
+    const element = document.getElementById(id);
     const safe = safeImage(url);
-
     if (safe) {
         element.src = safe;
         element.style.visibility = "visible";
-
-        element.onerror = () => {
-            element.style.visibility = "hidden";
-        };
+        element.onerror = () => { element.style.visibility = "hidden"; };
     } else {
         element.removeAttribute("src");
         element.style.visibility = "hidden";
     }
 }
 
+function updateOpenModal() {
+    if (!currentMatch || !modal.classList.contains("open")) return;
+
+    const fresh = allMatches.find(item =>
+        String(item.matchoraId) === String(currentMatch.matchoraId)
+    );
+    if (!fresh) return;
+
+    currentMatch = fresh;
+    const od = fresh.od || {};
+    const home = fresh.homeTeam || "";
+    const away = fresh.awayTeam || "";
+    document.getElementById("modalMatchTitle").textContent =
+        od.score ? home + " " + od.score + " " + away : home + " vs. " + away;
+    document.getElementById("modalTime").textContent =
+        "Початок: " + formatTime(od.kickoff || fresh.date) + " · Київ";
+
+    const details = [getStatus(fresh).text];
+    const minute = getStatusDescription(fresh);
+    if (minute) details.push(minute);
+    if (od.score) details.push("РАХУНОК " + od.score);
+    document.getElementById("modalDetails").innerHTML = details.map(item =>
+        `<span class="detail-tag">${escapeHTML(item)}</span>`
+    ).join("");
+}
+
 function openMatch(match) {
     currentMatch = match;
-
-    const od = match.od;
-
-    const home = od?.home || getMatchTeams(match.match).home;
-    const away = od?.away || getMatchTeams(match.match).away;
-
-    const league = od?.league ||
-        match.category.replace(/-/g," ");
-
-    const leagueBadge = safeImage(od?.league_badge);
+    const od = match.od || {};
+    const home = match.homeTeam || "";
+    const away = match.awayTeam || "";
+    const league = match.league || "SPORT";
+    const leagueBadge = safeImage(match.leagueLogo);
 
     document.getElementById("modalLeague").innerHTML =
-        (leagueBadge
-            ? `<img src="${escapeHTML(leagueBadge)}" alt="">`
-            : "") +
+        (leagueBadge ? `<img src="${escapeHTML(leagueBadge)}" alt="">` : "") +
         `<span>${escapeHTML(league)}</span>`;
 
-    document.getElementById("homeName").textContent = home || "—";
-    document.getElementById("awayName").textContent = away || "—";
-
-    setLogo(
-        document.getElementById("homeLogo"),
-        od?.home_badge
-    );
-
-    setLogo(
-        document.getElementById("awayLogo"),
-        od?.away_badge
-    );
+    document.getElementById("homeName").textContent = home;
+    document.getElementById("awayName").textContent = away;
+    setModalLogo("homeLogo", match.homeLogo);
+    setModalLogo("awayLogo", match.awayLogo);
 
     document.getElementById("modalMatchTitle").textContent =
-        od?.score
-            ? `${home} ${od.score} ${away}`
-            : match.match;
-
-    /*
-       У модальному вікні також використовуємо Matchora kickoff.
-    */
+        od.score ? home + " " + od.score + " " + away : home + " vs. " + away;
     document.getElementById("modalTime").textContent =
-        "Початок: " + formatTime(getMatchKickoff(match)) + " · Київ";
+        "Початок: " + formatTime(od.kickoff || match.date) + " · Київ";
 
-    const status = getStatus(match);
-
-    const details = [];
-
-    details.push(status.text);
-
-    if (od?.minute !== null && od?.minute !== undefined && od?.minute !== "") {
-        details.push(od.minute + "'");
-    }
-
-    if (od?.score) {
-        details.push("РАХУНОК " + od.score);
-    }
-
-    document.getElementById("modalDetails").innerHTML =
-        details.map(item =>
-            `<span class="detail-tag">${escapeHTML(item)}</span>`
-        ).join("");
+    const details = [getStatus(match).text];
+    const minute = getStatusDescription(match);
+    if (minute) details.push(minute);
+    if (od.score) details.push("РАХУНОК " + od.score);
+    document.getElementById("modalDetails").innerHTML = details.map(item =>
+        `<span class="detail-tag">${escapeHTML(item)}</span>`
+    ).join("");
 
     modal.classList.add("open");
 
-    iframe.src = "about:blank";
-
-    requestAnimationFrame(() => {
-        if (currentMatch !== match) return;
-
-        iframe.src = match.url;
-    });
+    const playerURL = new URL(PLAYER_PAGE, window.location.href);
+    playerURL.searchParams.set("url", match.streamUrl);
+    iframe.src = playerURL.href;
 }
 
 function closeModal() {
@@ -2015,59 +1491,46 @@ function closeModal() {
     currentMatch = null;
 }
 
-document.getElementById("closeModal").addEventListener("click",closeModal);
-
-modal.addEventListener("click",event => {
+document.getElementById("closeModal").addEventListener("click", closeModal);
+modal.addEventListener("click", event => {
     if (event.target === modal) closeModal();
 });
-
-document.addEventListener("keydown",event => {
-    if (event.key === "Escape" && modal.classList.contains("open")) {
-        closeModal();
-    }
+document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && modal.classList.contains("open")) closeModal();
 });
 
 /* ==========================================
-   INITIAL LOAD
+   LOAD + SILENT TWO-MINUTE REFRESH
 ========================================== */
+
+async function loadSourceMatches() {
+    const data = await fetchJSON(MATCHES_JSON_URL + "?t=" + Date.now());
+    if (!data || !Array.isArray(data.matches)) {
+        throw new Error("Неправильний формат matches.json");
+    }
+    return data.matches.filter(item =>
+        item && item.streamUrl && item.matchoraId !== undefined
+    );
+}
 
 async function initialLoad() {
     const connection = document.getElementById("connectionStatus");
+    connection.textContent = "ЗАВАНТАЖЕННЯ...";
 
     try {
-        connection.textContent = "ЗАВАНТАЖЕННЯ...";
-
-        const results = await Promise.allSettled([
-            loadKingdome(),
+        const results = await Promise.all([
+            loadSourceMatches(),
             loadMatchora()
         ]);
 
-        if (results[0].status === "rejected") {
-            throw results[0].reason;
-        }
-
-        kingdomeMatches = results[0].value;
-
-        if (results[1].status === "fulfilled") {
-            matchoraMatches = results[1].value;
-        } else {
-            matchoraMatches = [];
-            console.warn("Matchora error:",results[1].reason);
-        }
-
+        sourceMatches = results[0];
+        matchoraMatches = results[1];
         combineMatches();
 
-        if (results[1].status === "fulfilled") {
-            connection.textContent = "ОНЛАЙН";
-        } else {
-            connection.textContent = "ЧАСТКОВЕ ПІДКЛЮЧЕННЯ";
-        }
-
-    } catch(error) {
-        console.error(error);
-
+        connection.textContent = "ОНЛАЙН";
+    } catch (error) {
+        console.error("Initial load:", error);
         connection.textContent = "ПОМИЛКА ПІДКЛЮЧЕННЯ";
-
         matchesScroll.innerHTML = `
             <div class="state">
                 <div class="state-icon">⚠</div>
@@ -2077,46 +1540,33 @@ async function initialLoad() {
     }
 }
 
-/* ==========================================
-   MATCHORA AUTO REFRESH
-========================================== */
+async function refreshData() {
+    if (refreshInProgress) return;
+    refreshInProgress = true;
 
-async function refreshMatchora() {
     try {
-        const fresh = await loadMatchora();
+        const [freshMatches, freshMatchora] = await Promise.all([
+            loadSourceMatches(),
+            loadMatchora()
+        ]);
 
-        matchoraMatches = fresh;
+        // Публікуємо лише повністю успішне оновлення.
+        // Якщо Matchora тимчасово недоступний — зберігаємо попередній стан.
+        sourceMatches = freshMatches;
+        matchoraMatches = freshMatchora;
+        combineMatches();
 
-        if (kingdomeMatches.length) {
-            combineMatches();
-        }
-
-        document.getElementById("connectionStatus").textContent =
-            "ОНЛАЙН";
-
-    } catch(error) {
-        console.warn("Matchora refresh error:",error);
+        document.getElementById("connectionStatus").textContent = "ОНЛАЙН";
+    } catch (error) {
+        console.warn("Background refresh:", error);
+        document.getElementById("connectionStatus").textContent = "ОЧІКУВАННЯ ОНОВЛЕННЯ";
+    } finally {
+        refreshInProgress = false;
     }
 }
 
-/* Перевіряємо завершені матчі також між оновленнями API */
-
-setInterval(() => {
-    if (!allMatches.length) return;
-
-    const previousLength = allMatches.length;
-
-    removeOldFinishedMatches();
-
-    if (allMatches.length !== previousLength) {
-        buildFilters();
-        renderMatches();
-    }
-},30000);
-
 initialLoad();
-
-setInterval(refreshMatchora,MATCHORA_REFRESH_MS);
+setInterval(refreshData, MATCHORA_REFRESH_MS);
 
 </script>
 
