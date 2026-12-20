@@ -192,8 +192,7 @@ body {
 
     <div id="player"></div>
 
-    <img id="myImage"
-         src="https://s1.vcdn.biz/static/f/13135326741/targetslide-ua_6_.jpg/pt/r410x230x4">
+    <img id="myImage" src="" alt="Прев'ю матчу">
 
     <div id="spinner"></div>
 
@@ -205,6 +204,23 @@ body {
 const img = document.getElementById("myImage");
 const spinner = document.getElementById("spinner");
 const logo = document.getElementById("playerLogo");
+const startupParams = new URLSearchParams(window.location.search);
+const startupPoster = startupParams.get("poster");
+const startupHomeLogo = startupParams.get("homeLogo");
+const startupAwayLogo = startupParams.get("awayLogo");
+const fallbackPoster = "https://s1.vcdn.biz/static/f/13135326741/targetslide-ua_6_.jpg/pt/r410x230x4";
+
+// Показуємо постер матчу, а якщо його немає — логотипи команд.
+img.src = startupPoster || startupHomeLogo || startupAwayLogo || fallbackPoster;
+img.onerror = () => {
+    if (img.src !== startupHomeLogo && startupHomeLogo) {
+        img.src = startupHomeLogo;
+    } else if (img.src !== startupAwayLogo && startupAwayLogo) {
+        img.src = startupAwayLogo;
+    } else {
+        img.style.display = "none";
+    }
+};
 
 setTimeout(() => {
     img.style.opacity = "0";
