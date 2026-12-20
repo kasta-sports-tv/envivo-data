@@ -146,6 +146,114 @@ def match_score(a: dict[str, Any], b: dict[str, Any]) -> float:
     return max(direct, reverse)
 
 
+def nested_value(value: Any, keys: tuple[str, ...], depth: int = 0) -> Any:
+    if depth > 5:
+        return None
+    if isinstance(value, dict):
+        for key in keys:
+            found = value.get(key)
+            if isinstance(found, (str, int, float)) and str(found).strip():
+                return found
+        for child in value.values():
+            found = nested_value(child, keys, depth + 1)
+            if found:
+                return found
+    elif isinstance(value, list):
+        for child in value:
+            found = nested_value(child, keys, depth + 1)
+            if found:
+                return found
+    return None
+
+
+def team_logo(item: dict[str, Any], side: str) -> Any:
+    direct_keys = (
+        ("homeTeamImage", "homeTeamLogo", "homeLogo", "home_logo",
+         "homeTeamImageUrl", "homeTeamLogoUrl", "home_logo_url")
+        if side == "home" else
+        ("awayTeamImage", "awayTeamLogo", "awayLogo", "away_logo",
+         "awayTeamImageUrl", "awayTeamLogoUrl", "away_logo_url")
+    )
+    value = first(item, *direct_keys)
+    if value:
+        return value
+    side_obj = first(item, "homeTeam", "home_team", "home") if side == "home" else first(item, "awayTeam", "away_team", "away")
+    if isinstance(side_obj, dict):
+        value = nested_value(side_obj, ("logo", "image", "badge", "crest", "imageUrl", "image_url", "logoUrl", "logo_url", "url"))
+        if value:
+            return value
+    return None
+
+
+def league_logo(item: dict[str, Any]) -> Any:
+    value = first(item, "leagueLogo", "league_logo", "competitionLogo",
+                  "competition_logo", "tournamentLogo", "tournament_logo",
+                  "leagueImage", "competitionImage", "tournamentImage")
+    if value:
+        return value
+    for key in ("league", "competition", "tournament"):
+        obj = item.get(key)
+        if isinstance(obj, dict):
+            value = nested_value(obj, ("logo", "image", "badge", "icon", "imageUrl", "image_url", "logoUrl", "logo_url", "url"))
+            if value:
+                return value
+    return None
+
+
+def event_timestamp(item: dict[str, Any]) -> float | None:
+    value = first(item, "date", "starts_at", "startTime", "start_time",
+                  "kickoff", "timestamp", "startDate", "start_date")
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            number = float(value)
+            return number
+        except ValueError:
+            pass
+    return None
+
+
+def sport_group(item: dict[str, Any]) -> str:
+    raw = as_text(first(item, "sport", "sportName", "category", "category_name",
+                        "tag", "league", "leagueName")).lower()
+    if any(x in raw for x in ("basket", "nba", "wnba")):
+        return "basketball"
+    if any(x in raw for x in ("soccer", "football", "fifa", "uefa", "liga", "serie", "premier")) and "american" not in raw and "nfl" not in raw:
+        return "soccer"
+    if any(x in raw for x in ("american football", "nfl", "ncaa football")):
+        return "american_football"
+    if any(x in raw for x in ("tennis", "atp", "wta")):
+        return "tennis"
+    if any(x in raw for x in ("hockey", "nhl")):
+        return "hockey"
+    return ""
+
+
+def ppv_match_score(match: dict[str, Any], candidate: dict[str, Any]) -> float:
+    score = match_score(match, candidate)
+    if score <= 0:
+        return score
+
+    match_sport = sport_group(match)
+    ppv_sport = sport_group(candidate)
+    if match_sport and ppv_sport and match_sport != ppv_sport:
+        return 0.0
+
+    match_time = event_timestamp(match)
+    ppv_time = event_timestamp(candidate)
+    if match_time is not None and ppv_time is not None:
+        delta_hours = abs(match_time - ppv_time) / 3600
+        if delta_hours > 36:
+            return 0.0
+        if delta_hours <= 6:
+            score += 0.04
+        elif delta_hours <= 18:
+            score += 0.02
+
+    return min(score, 1.0)
+
+
 def is_finished(item: dict[str, Any]) -> bool:
     status = as_text(first(item, "status", "state", "shortStatus", "short_status")).strip().upper()
     finished = {
@@ -272,7 +380,7 @@ def collect() -> dict[str, Any]:
         ppv_best = None
         ppv_score = 0.0
         for candidate in ppv_events:
-            score = match_score(best_match, candidate)
+            score = ppv_match_score(best_match, candidate)
             if score > ppv_score:
                 ppv_score, ppv_best = score, candidate
 
@@ -283,9 +391,10 @@ def collect() -> dict[str, Any]:
             "awayTeam": away,
             "streamUrl": stream_url,
             "streamType": "kwp1",
-            "poster": first(ppv_best, "poster", "thumbnail", "image") if ppv_best and ppv_score >= 0.72 else None,
-            "homeLogo": first(best_match, "homeTeamImage", "homeLogo", "home_logo", "homeTeamLogo"),
-            "awayLogo": first(best_match, "awayTeamImage", "awayLogo", "away_logo", "awayTeamLogo"),
+            "poster": first(ppv_best, "poster", "thumbnail", "image") if ppv_best and ppv_score >= 0.78 else None,
+            "homeLogo": team_logo(best_match, "home"),
+            "awayLogo": team_logo(best_match, "away"),
+            "leagueLogo": league_logo(best_match),
             "sport": first(best_match, "sport", "sportName", "category"),
             "league": first(best_match, "league", "leagueName", "competition", "tournament"),
             "date": first(best_match, "date", "starts_at", "startTime", "start_time", "kickoff"),
