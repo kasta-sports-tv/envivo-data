@@ -910,9 +910,11 @@ button {color:inherit}
         <div class="player-wrap">
             <iframe
                 id="streamIframe"
+                title="KASTA SPORTS Player"
                 src="about:blank"
+                loading="eager"
                 sandbox="allow-scripts allow-same-origin allow-forms allow-presentation"
-                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen; screen-orientation"
                 allowfullscreen
                 referrerpolicy="no-referrer"
             ></iframe>
@@ -1504,7 +1506,7 @@ function openMatch(match) {
     renderModalMatch(match);
     modal.classList.add("open");
 
-    const playerURL = new URL(PLAYER_PAGE, window.location.href);
+    const playerURL = new URL(PLAYER_PAGE, document.baseURI);
     playerURL.searchParams.set("url", match.streamUrl);
     iframe.src = playerURL.href;
 }
