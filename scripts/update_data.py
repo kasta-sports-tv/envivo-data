@@ -24,7 +24,6 @@ PPV_API = "http://api.ppv.st/api/streams"
 MATCHORA_URLS = {
     "schedule": "https://matchora.pro/api/v1/schedule",
     "live": "https://matchora.pro/api/v1/live",
-    "scores": "https://matchora.pro/api/v1/scores",
 }
 
 HEADERS = {
@@ -147,6 +146,20 @@ def match_score(a: dict[str, Any], b: dict[str, Any]) -> float:
     return max(direct, reverse)
 
 
+def is_finished(item: dict[str, Any]) -> bool:
+    status = as_text(first(item, "status", "state", "shortStatus", "short_status")).strip().upper()
+    finished = {
+        "FT", "AET", "PEN", "AP", "FINAL", "FINISHED", "ENDED",
+        "COMPLETED", "FULL_TIME", "FULLTIME", "POST", "CANCELLED",
+        "CANCELED", "ABANDONED", "AWARDED", "WO"
+    }
+    if status in finished:
+        return True
+    # Matchora's schedule/live feeds are authoritative; do not infer completion
+    # from kickoff time alone because delayed and in-progress events can be past-dated.
+    return False
+
+
 def find_m3u8(value: Any) -> str | None:
     if isinstance(value, dict):
         for child in value.values():
@@ -221,9 +234,14 @@ def collect() -> dict[str, Any]:
 
     envivo_events = fetch_envivo_streams(catalog)
     ppv_events = flatten_events(ppv)
+    # Only the current schedule and live feeds are authoritative for inclusion.
+    # The scores feed may contain completed historical games, so it is deliberately
+    # not used to populate this stream list.
     matchora_events = []
     for payload in matchora.values():
-        matchora_events.extend(flatten_events(payload))
+        matchora_events.extend(
+            item for item in flatten_events(payload) if not is_finished(item)
+        )
 
     unique_matchora = {}
     for item in matchora_events:
@@ -276,8 +294,6 @@ def collect() -> dict[str, Any]:
             "matchoraId": first(best_match, "id", "matchId", "eventId"),
             "envivoChannelId": first(stream, "channel_id"),
             "ppvMatchId": first(ppv_best, "id", "eventId") if ppv_best and ppv_score >= 0.72 else None,
-            "matchConfidence": round(best_score, 3),
-            "posterConfidence": round(ppv_score, 3) if ppv_best else None,
         }
         output.append({k: v for k, v in item.items() if v is not None})
 
