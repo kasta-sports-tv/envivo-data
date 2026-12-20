@@ -117,7 +117,7 @@ def event_teams(item: dict[str, Any]) -> tuple[str, str]:
     if home and away:
         return home, away
     title = event_title(item)
-    for sep in (" at ", " vs ", " v ", " - "):
+    for sep in (" at ", " vs. ", " vs ", " v. ", " v ", " - "):
         parts = re.split(re.escape(sep), title, maxsplit=1, flags=re.I)
         if len(parts) == 2 and all(x.strip() for x in parts):
             return parts[0].strip(), parts[1].strip()
@@ -168,10 +168,10 @@ def nested_value(value: Any, keys: tuple[str, ...], depth: int = 0) -> Any:
 
 def team_logo(item: dict[str, Any], side: str) -> Any:
     direct_keys = (
-        ("homeTeamImage", "homeTeamLogo", "homeLogo", "home_logo",
+        ("home_badge", "homeBadge", "homeTeamImage", "homeTeamLogo", "homeLogo", "home_logo",
          "homeTeamImageUrl", "homeTeamLogoUrl", "home_logo_url")
         if side == "home" else
-        ("awayTeamImage", "awayTeamLogo", "awayLogo", "away_logo",
+        ("away_badge", "awayBadge", "awayTeamImage", "awayTeamLogo", "awayLogo", "away_logo",
          "awayTeamImageUrl", "awayTeamLogoUrl", "away_logo_url")
     )
     value = first(item, *direct_keys)
@@ -188,7 +188,7 @@ def team_logo(item: dict[str, Any], side: str) -> Any:
 def league_logo(item: dict[str, Any]) -> Any:
     value = first(item, "leagueLogo", "league_logo", "competitionLogo",
                   "competition_logo", "tournamentLogo", "tournament_logo",
-                  "leagueImage", "competitionImage", "tournamentImage")
+                  "league_badge", "leagueBadge", "leagueImage", "competitionImage", "tournamentImage")
     if value:
         return value
     for key in ("league", "competition", "tournament"):
