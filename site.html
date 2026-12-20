@@ -332,7 +332,7 @@ button {color:inherit}
 
 .match-card.has-poster .card-team-logo,
 .match-card.has-poster .card-team-fallback {
-    display:none;
+    visibility:hidden;
 }
 
 .match-card:active {transform:scale(.99)}
@@ -1312,7 +1312,7 @@ function buildFilters() {
         button.className = "filter" + (activeCategory === category ? " active" : "");
         button.dataset.category = category;
         const match = allMatches.find(item => item.category === category && safeImage(item.leagueLogo));
-        const logo = match ? safeImage(match.leagueLogo) : "";
+        const logo = category === "Soccer" ? "" : (match ? safeImage(match.leagueLogo) : "");
 
         button.innerHTML = logo
             ? `<img class="filter-logo" src="${escapeHTML(logo)}" alt=""><span>${escapeHTML(label)}</span>`
@@ -1395,7 +1395,7 @@ function renderMatches() {
 
         if (poster) {
             card.style.backgroundImage =
-                "linear-gradient(rgba(9,11,16,.58),rgba(9,11,16,.72)),url('" +
+                "linear-gradient(rgba(9,11,16,.12),rgba(9,11,16,.22)),url('" +
                 poster.replace(/'/g, "%27") + "')";
             card.style.backgroundSize = "cover";
             card.style.backgroundPosition = "center";
@@ -1508,6 +1508,9 @@ function openMatch(match) {
 
     const playerURL = new URL(PLAYER_PAGE, document.baseURI);
     playerURL.searchParams.set("url", match.streamUrl);
+    if (match.poster) playerURL.searchParams.set("poster", match.poster);
+    if (match.homeLogo) playerURL.searchParams.set("homeLogo", match.homeLogo);
+    if (match.awayLogo) playerURL.searchParams.set("awayLogo", match.awayLogo);
     iframe.src = playerURL.href;
 }
 
