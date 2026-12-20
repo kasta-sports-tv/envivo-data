@@ -76,7 +76,7 @@ def as_text(value: Any) -> str:
 
 def normalize(value: Any) -> str:
     text = unicodedata.normalize("NFKD", as_text(value)).encode("ascii", "ignore").decode().lower()
-    text = re.sub(r"\\b(fc|cf|afc|fk|sc|ac|club|the)\\b", " ", text)
+    text = re.sub(r"\b(fc|cf|afc|fk|sc|ac|club|the)\b", " ", text)
     text = re.sub(r"[^a-z0-9]+", " ", text)
     return " ".join(text.split())
 
