@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+
+<style>
+:root {
+    --logo-width: 22%;
+    --logo-top: 1.2%;
+    --logo-right: 2.2%;
+}
+
+/* =========================
+   HARD RESET (Blogspot safe)
+========================= */
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    background: #000;
+    overflow: hidden;
+}
+
+/* =========================
+   FIX: REMOVE BLOGSPOT GAP
+========================= */
+body {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    bottom: 0;
+}
+
+/* =========================
+   JW STYLE WRAPPER (FULL WIDTH TOP)
+========================= */
+#player-wrapper {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    max-width: 100vw;
+    margin: 0;
+    padding: 0;
+
+    aspect-ratio: 16 / 9;
+    background: #000;
+    overflow: hidden;
+}
+
+/* fallback */
+@supports not (aspect-ratio: 16 / 9) {
+    #player-wrapper {
+        height: calc(100vw * 9 / 16);
+    }
+}
+
+/* =========================
+   PLAYER AREA
+========================= */
+#player {
+    position: absolute;
+    inset: 0;
+    width: 100% !important;
+    height: 100% !important;
+    background: #000;
+}
+
+/* VK PLAYER FIX */
+#player iframe,
+#player video {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: contain !important;
+    background: #000 !important;
+}
+
+/* =========================
+   POSTER (LOCKED TO PLAYER)
+========================= */
+#myImage {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    background: #000;
+    z-index: 9999;
+    transition: opacity 2s ease;
+    pointer-events: none;
+}
+
+/* =========================
+   SPINNER
+========================= */
+#spinner {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 50px;
+    height: 50px;
+    margin: -25px 0 0 -25px;
+    border: 5px solid rgba(255,255,255,0.3);
+    border-top-color: #fff;
+    border-radius: 50%;
+    animation: spin 1s linear infinite;
+    z-index: 10000;
+    pointer-events: none;
+    transition: opacity .8s ease;
+}
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+/* =========================
+   PLAYER LOGO STYLES
+========================= */
+#playerLogo {
+    position: absolute;
+    top: var(--logo-top);
+    right: var(--logo-right);
+    width: var(--logo-width);
+    z-index: 9999999;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity .8s ease;
+}
+
+@media (max-width: 900px) and (orientation: landscape) {
+    #playerLogo.fullscreen-mobile {
+        top: var(--logo-top);
+        right: calc(var(--logo-right) + 6.8%);
+        width: calc(var(--logo-width) - 2%);
+    }
+}
+
+@media (max-width: 600px) and (orientation: portrait) {
+    #playerLogo.fullscreen-mobile {
+        top: calc(var(--logo-top) + 34.74%);
+        right: calc(var(--logo-right) - 0.01%);
+        width: calc(var(--logo-width) - 0.1%);
+    }
+}
+
+/* =========================
+   BLOGSPOT / VK TEXT FIX
+========================= */
+#player * {
+    box-sizing: border-box !important;
+    writing-mode: horizontal-tb !important;
+    text-orientation: mixed !important;
+    white-space: nowrap !important;
+    word-break: normal !important;
+    line-height: normal !important;
+}
+
+/* quality menu fix */
+#player [class*="quality"],
+#player [class*="menu"],
+#player [class*="settings"] {
+    writing-mode: horizontal-tb !important;
+    white-space: nowrap !important;
+}
+
+/* =========================
+   MOBILE FIX
+========================= */
+@media (max-width: 768px) {
+    html, body {
+        height: 100%;
+        overflow: hidden;
+    }
+
+    #player-wrapper {
+        width: 100vw;
+        left: 0;
+        top: 0;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<div id="player-wrapper">
+
+    <div id="player"></div>
+
+    <img id="myImage"
+         src="https://s1.vcdn.biz/static/f/13135326741/targetslide-ua_6_.jpg/pt/r410x230x4">
+
+    <div id="spinner"></div>
+
+    <img id="playerLogo" src="https://kasta-sports-tv.github.io/iptv/logo/player-logo.png" alt="Logo">
+
+</div>
+
+<script>
+const img = document.getElementById("myImage");
+const spinner = document.getElementById("spinner");
+const logo = document.getElementById("playerLogo");
+
+setTimeout(() => {
+    img.style.opacity = "0";
+    spinner.style.opacity = "0";
+
+    // Показуємо логотип після зникання спінера
+    logo.style.opacity = "1";
+
+    setTimeout(() => {
+        img.remove();
+        spinner.remove();
+    }, 2000);
+}, 4000);
+</script>
+
+<script src="https://kasta-sports-tv.github.io/iptv/vk-playerjs.js"></script>
+
+<script>
+/* =========================================
+   KWP1 DECODER FOR PLAYERJS / HLS.JS
+========================================= */
+
+const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
+
+async function decodeStreamSegment(data) {
+    const bytes = new Uint8Array(data);
+
+    const png = pngSignature.every(
+        (value, index) => bytes[index] === value
+    );
+
+    const webp =
+        bytes[0] === 82 &&
+        bytes[1] === 73 &&
+        bytes[2] === 70 &&
+        bytes[3] === 70 &&
+        bytes[8] === 87 &&
+        bytes[9] === 69 &&
+        bytes[10] === 66 &&
+        bytes[11] === 80;
+
+    // Звичайний фрагмент — повертаємо без змін
+    if (!png && !webp) return data;
+
+    const bitmap = await createImageBitmap(
+        new Blob([data], {
+            type: png ? "image/png" : "image/webp"
+        }),
+        {
+            colorSpaceConversion: "none",
+            premultiplyAlpha: "none"
+        }
+    );
+
+    try {
+        if (
+            !bitmap.width ||
+            !bitmap.height ||
+            bitmap.width * bitmap.height > 16777216
+        ) {
+            throw new Error("Invalid stream segment dimensions");
+        }
+
+        const canvas = typeof OffscreenCanvas === "function"
+            ? new OffscreenCanvas(bitmap.width, bitmap.height)
+            : document.createElement("canvas");
+
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+
+        const context = canvas.getContext("2d", {
+            willReadFrequently: true
+        });
+
+        if (!context) {
+            throw new Error("Could not decode stream segment");
+        }
+
+        context.drawImage(bitmap, 0, 0);
+
+        const rgba = context.getImageData(
+            0,
+            0,
+            bitmap.width,
+            bitmap.height
+        ).data;
+
+        const rgb = new Uint8Array(
+            bitmap.width * bitmap.height * 3
+        );
+
+        for (
+            let pixel = 0, offset = 0;
+            pixel < rgba.length;
+            pixel += 4
+        ) {
+            rgb[offset++] = rgba[pixel];
+            rgb[offset++] = rgba[pixel + 1];
+            rgb[offset++] = rgba[pixel + 2];
+        }
+
+        // Перевірка KWP1
+        if (
+            rgb[0] !== 75 ||
+            rgb[1] !== 87 ||
+            rgb[2] !== 80 ||
+            rgb[3] !== 49
+        ) {
+            throw new Error("Unsupported stream segment format");
+        }
+
+        const size = new DataView(rgb.buffer).getUint32(4);
+
+        if (
+            !size ||
+            size > rgb.length - 8 ||
+            size % 188 !== 0 ||
+            rgb[8] !== 71 ||
+            (size > 188 && rgb[196] !== 71)
+        ) {
+            throw new Error("Incomplete stream segment");
+        }
+
+        const result = rgb.buffer.slice(8, 8 + size);
+
+        console.log(
+            "KWP1 decoded:",
+            result.byteLength,
+            "bytes MPEG-TS"
+        );
+
+        return result;
+
+    } finally {
+        bitmap.close();
+    }
+}
+
+/* =========================================
+   CUSTOM HLS FRAGMENT LOADER
+========================================= */
+
+let StreamFragmentLoader = null;
+
+if (
+    window.Hls &&
+    window.Hls.DefaultConfig &&
+    window.Hls.DefaultConfig.loader
+) {
+    StreamFragmentLoader = class extends window.Hls.DefaultConfig.loader {
+
+        generation = 0;
+
+        load(context, config, callbacks) {
+            const generation = ++this.generation;
+
+            super.load(context, config, {
+                ...callbacks,
+
+                onProgress: undefined,
+
+                onSuccess: (
+                    response,
+                    stats,
+                    loadedContext,
+                    networkDetails
+                ) => {
+                    decodeStreamSegment(response.data)
+                        .then(data => {
+                            if (generation !== this.generation) return;
+
+                            callbacks.onProgress?.(
+                                stats,
+                                loadedContext,
+                                data,
+                                networkDetails
+                            );
+
+                            callbacks.onSuccess(
+                                {
+                                    ...response,
+                                    data
+                                },
+                                stats,
+                                loadedContext,
+                                networkDetails
+                            );
+                        })
+                        .catch(error => {
+                            if (generation !== this.generation) return;
+
+                            console.error("KWP1 decode error:", error);
+
+                            callbacks.onError(
+                                {
+                                    code: 0,
+                                    text: error.message
+                                },
+                                loadedContext,
+                                networkDetails,
+                                stats
+                            );
+                        });
+                }
+            });
+        }
+
+        abort() {
+            this.generation++;
+            super.abort();
+        }
+
+        destroy() {
+            this.generation++;
+            super.destroy();
+        }
+    };
+
+    console.log("KWP1 loader initialized");
+} else {
+    console.error(
+        "KWP1: Hls.DefaultConfig.loader is not available"
+    );
+}
+
+/* =========================================
+   PLAYERJS INITIALIZATION
+========================================= */
+
+const params = new URLSearchParams(window.location.search);
+
+const streamUrl =
+    params.get("url") ||
+    "https://prod-e2.tonzoidio.st/hmk/01a2908a2af919c3fefe5749579489bbd7260a6cd148c1d87b6a1a3c47222bfa/out/v1/channel(ifcjolcv)/index.m3u8";
+
+const playerConfig = {
+    id: "player",
+    file: decodeURIComponent(streamUrl),
+    poster: "",
+    autoplay: 0,
+    lang: "en"
+};
+
+// Передаємо KWP1-завантажувач у HLS.js через Playerjs
+if (StreamFragmentLoader) {
+    playerConfig.hlsconfig = {
+        fLoader: StreamFragmentLoader
+    };
+}
+
+var player = new Playerjs(playerConfig);
+
+function PlayerjsEvents(event, id, info) {
+    if (event == "play") {
+        if (typeof player !== "undefined" && player.api) {
+            player.api("poster", "none");
+            player.api("hideposter");
+        }
+
+        const posterImg = document.querySelector(
+            "#player img[src*='poster'], #player [class*='poster']"
+        );
+
+        if (posterImg) {
+            posterImg.style.display = "none";
+            posterImg.style.opacity = "0";
+        }
+    }
+}
+
+/* =========================================
+   FULLSCREEN LOGO & ORIENTATION HANDLER
+========================================= */
+
+function handleFullscreen() {
+    const fs =
+        document.fullscreenElement ||
+        document.webkitFullscreenElement;
+
+    if (fs) {
+        // Автоповорот екрана у горизонтальне положення
+        if (screen.orientation && screen.orientation.lock) {
+            screen.orientation.lock("landscape").catch(() => {
+                // Ігноруємо помилку блокування орієнтації
+            });
+        }
+
+        // Логіка логотипа
+        fs.appendChild(logo);
+        logo.style.position = "fixed";
+
+        const screenWidth = window.innerWidth;
+        const screenHeight = window.innerHeight;
+        const videoHeight = screenWidth * (9 / 16);
+
+        if (screenHeight > videoHeight) {
+            const blackBarHeight =
+                (screenHeight - videoHeight) / 2;
+
+            logo.style.top =
+                `calc(${blackBarHeight}px + var(--logo-top))`;
+        } else {
+            logo.style.top = "var(--logo-top)";
+        }
+
+        if (screenWidth <= 900) {
+            logo.classList.add("fullscreen-mobile");
+        }
+
+    } else {
+        // Розблокування орієнтації
+        if (screen.orientation && screen.orientation.unlock) {
+            screen.orientation.unlock();
+        }
+
+        // Повернення логотипа
+        const container =
+            document.getElementById("player-wrapper");
+
+        container.appendChild(logo);
+        logo.style.position = "absolute";
+        logo.style.top = "var(--logo-top)";
+        logo.classList.remove("fullscreen-mobile");
+    }
+}
+
+document.addEventListener("fullscreenchange", handleFullscreen);
+document.addEventListener("webkitfullscreenchange", handleFullscreen);
+
+window.addEventListener("resize", () => {
+    if (
+        document.fullscreenElement ||
+        document.webkitFullscreenElement
+    ) {
+        handleFullscreen();
+    }
+});
+</script>
+
+</body>
+</html>
