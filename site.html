@@ -325,6 +325,16 @@ button {color:inherit}
     opacity:.7;
 }
 
+/* Якщо є готовий постер — не накладаємо командні фони та логотипи */
+.match-card.has-poster::before {
+    display:none;
+}
+
+.match-card.has-poster .card-team-logo,
+.match-card.has-poster .card-team-fallback {
+    display:none;
+}
+
 .match-card:active {transform:scale(.99)}
 
 .match-card-top {
@@ -1219,9 +1229,22 @@ function findMatchoraForSource(source) {
 }
 
 function combineMatches() {
+    const seenEvents = new Set();
+
     allMatches = sourceMatches.map(source => {
         const event = findMatchoraForSource(source);
         if (!event) return null;
+
+        const eventId = String(source.matchoraId ?? source.id ?? "");
+        const uniqueKey = eventId || [
+            normalize(source.homeTeam),
+            normalize(source.awayTeam),
+            String(source.date || "")
+        ].join("|");
+
+        // Один матч — одна картка, навіть якщо для нього є кілька потоків.
+        if (seenEvents.has(uniqueKey)) return null;
+        seenEvents.add(uniqueKey);
 
         return {
             ...source,
@@ -1261,10 +1284,16 @@ function getCategoryIcon(category) {
 }
 
 function buildFilters() {
-    const categories = [...new Set(allMatches.map(match => match.category))]
-        .sort((a, b) => String(a).localeCompare(String(b), "uk"));
+    const categoryOrder = [
+        ["Soccer", "Футбол"],
+        ["Basketball", "Баскетбол"],
+        ["Ice Hockey", "Хокей"],
+        ["American Football", "NFL"]
+    ];
+    const available = new Set(allMatches.map(match => match.category));
+    const categories = categoryOrder.filter(([category]) => available.has(category));
 
-    if (activeCategory !== "all" && !categories.includes(activeCategory)) {
+    if (activeCategory !== "all" && !available.has(activeCategory)) {
         activeCategory = "all";
     }
 
@@ -1273,10 +1302,10 @@ function buildFilters() {
     const allButton = document.createElement("button");
     allButton.className = "filter" + (activeCategory === "all" ? " active" : "");
     allButton.dataset.category = "all";
-    allButton.textContent = "УСІ";
+    allButton.textContent = "Усі";
     filtersBox.appendChild(allButton);
 
-    categories.forEach(category => {
+    categories.forEach(([category, label]) => {
         const button = document.createElement("button");
         button.className = "filter" + (activeCategory === category ? " active" : "");
         button.dataset.category = category;
@@ -1284,8 +1313,8 @@ function buildFilters() {
         const logo = match ? safeImage(match.leagueLogo) : "";
 
         button.innerHTML = logo
-            ? `<img class="filter-logo" src="${escapeHTML(logo)}" alt=""><span>${escapeHTML(category)}</span>`
-            : `<span class="filter-fallback">${getCategoryIcon(category)}</span><span>${escapeHTML(category)}</span>`;
+            ? `<img class="filter-logo" src="${escapeHTML(logo)}" alt=""><span>${escapeHTML(label)}</span>`
+            : `<span class="filter-fallback">${getCategoryIcon(category)}</span><span>${escapeHTML(label)}</span>`;
 
         const img = button.querySelector("img");
         if (img) img.onerror = () => {
@@ -1356,9 +1385,11 @@ function renderMatches() {
         const poster = safeImage(match.poster);
 
         const card = document.createElement("button");
-        card.className = "match-card";
-        card.style.setProperty("--home-color", getTeamColor(home));
-        card.style.setProperty("--away-color", getTeamColor(away));
+        card.className = "match-card" + (poster ? " has-poster" : "");
+        if (!poster) {
+            card.style.setProperty("--home-color", getTeamColor(home));
+            card.style.setProperty("--away-color", getTeamColor(away));
+        }
 
         if (poster) {
             card.style.backgroundImage =
@@ -1422,37 +1453,42 @@ function setModalLogo(id, url) {
     }
 }
 
-function updateOpenModal() {
-    if (!currentMatch || !modal.classList.contains("open")) return;
+function renderModalMatch(match) {
+    const od = match.od || {};
+    const home = match.homeTeam || "";
+    const away = match.awayTeam || "";
+    const score = od.score ? String(od.score) : "";
 
-    const fresh = allMatches.find(item =>
-        String(item.matchoraId) === String(currentMatch.matchoraId)
-    );
-    if (!fresh) return;
-
-    currentMatch = fresh;
-    const od = fresh.od || {};
-    const home = fresh.homeTeam || "";
-    const away = fresh.awayTeam || "";
     document.getElementById("modalMatchTitle").textContent =
-        od.score ? home + " " + od.score + " " + away : home + " vs. " + away;
+        score ? home + " " + score + " " + away : home + " vs. " + away;
     document.getElementById("modalTime").textContent =
-        "Початок: " + formatTime(od.kickoff || fresh.date) + " · Київ";
+        "Початок: " + formatTime(od.kickoff || match.date) + " · Київ";
 
-    const details = [getStatus(fresh).text];
-    const minute = getStatusDescription(fresh);
+    const details = [getStatus(match).text];
+    const minute = getStatusDescription(match);
     if (minute) details.push(minute);
-    if (od.score) details.push("РАХУНОК " + od.score);
+    if (score) details.push("РАХУНОК " + score);
+
     document.getElementById("modalDetails").innerHTML = details.map(item =>
         `<span class="detail-tag">${escapeHTML(item)}</span>`
     ).join("");
 }
 
+function updateOpenModal() {
+    if (!currentMatch || !modal.classList.contains("open")) return;
+
+    const currentId = String(currentMatch.matchoraId ?? currentMatch.id ?? "");
+    const fresh = allMatches.find(item =>
+        String(item.matchoraId ?? item.id ?? "") === currentId
+    );
+    if (!fresh) return;
+
+    currentMatch = fresh;
+    renderModalMatch(fresh);
+}
+
 function openMatch(match) {
     currentMatch = match;
-    const od = match.od || {};
-    const home = match.homeTeam || "";
-    const away = match.awayTeam || "";
     const league = match.league || "SPORT";
     const leagueBadge = safeImage(match.leagueLogo);
 
@@ -1460,24 +1496,12 @@ function openMatch(match) {
         (leagueBadge ? `<img src="${escapeHTML(leagueBadge)}" alt="">` : "") +
         `<span>${escapeHTML(league)}</span>`;
 
-    document.getElementById("homeName").textContent = home;
-    document.getElementById("awayName").textContent = away;
+    document.getElementById("homeName").textContent = match.homeTeam || "";
+    document.getElementById("awayName").textContent = match.awayTeam || "";
     setModalLogo("homeLogo", match.homeLogo);
     setModalLogo("awayLogo", match.awayLogo);
 
-    document.getElementById("modalMatchTitle").textContent =
-        od.score ? home + " " + od.score + " " + away : home + " vs. " + away;
-    document.getElementById("modalTime").textContent =
-        "Початок: " + formatTime(od.kickoff || match.date) + " · Київ";
-
-    const details = [getStatus(match).text];
-    const minute = getStatusDescription(match);
-    if (minute) details.push(minute);
-    if (od.score) details.push("РАХУНОК " + od.score);
-    document.getElementById("modalDetails").innerHTML = details.map(item =>
-        `<span class="detail-tag">${escapeHTML(item)}</span>`
-    ).join("");
-
+    renderModalMatch(match);
     modal.classList.add("open");
 
     const playerURL = new URL(PLAYER_PAGE, window.location.href);
