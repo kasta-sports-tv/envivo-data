@@ -97,7 +97,7 @@ def event_title(item: dict[str, Any]) -> str:
 def is_event(item: dict[str, Any]) -> bool:
     home, away = team_pair(item)
     title = event_title(item)
-    return bool((home and away) or (title and any(x in title.lower() for x in (" at ", " vs ", " v "))))
+    return bool((home and away) or (title and any(x in title.lower() for x in (" at ", " vs. ", " vs ", " v. ", " v "))))
 
 
 def flatten_events(payload: Any) -> list[dict[str, Any]]:
